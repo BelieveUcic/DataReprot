@@ -25,6 +25,10 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
     
+    - name: List directory contents (debug)
+      run: |
+        dir
+    
     - name: Build with PyInstaller
       run: |
         pyinstaller build.spec --clean
