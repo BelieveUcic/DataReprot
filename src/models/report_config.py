@@ -82,8 +82,7 @@ class ReportConfigManager:
                 "description": "查看订单相关数据统计",
                 "query": "SELECT * FROM orders WHERE 1=1",
                 "filters": [
-                    {"name": "start_date", "label": "开始日期", "type": "date", "placeholder": "开始日期"},
-                    {"name": "end_date", "label": "结束日期", "type": "date", "placeholder": "结束日期"},
+                    {"name": "created_at", "label": "订单日期", "type": "daterange", "field": "created_at"},
                     {"name": "status", "label": "订单状态", "type": "select", "options": [
                         {"label": "全部", "value": "全部"},
                         {"label": "待支付", "value": 0},
@@ -99,8 +98,7 @@ class ReportConfigManager:
                 "description": "查看工作量相关数据",
                 "query": "SELECT * FROM workload WHERE 1=1",
                 "filters": [
-                    {"name": "start_date", "label": "开始日期", "type": "date", "placeholder": "开始日期"},
-                    {"name": "end_date", "label": "结束日期", "type": "date", "placeholder": "结束日期"},
+                    {"name": "created_at", "label": "日期", "type": "daterange", "field": "created_at"},
                     {"name": "user", "label": "操作人", "type": "text", "placeholder": "请输入操作人"}
                 ]
             }
