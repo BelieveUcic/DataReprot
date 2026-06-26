@@ -661,12 +661,15 @@ class MainWindow(QMainWindow):
             # 应用条件 - 更智能和灵活的方式
             applied_conditions = []
             
+            # 获取日期字段，默认为 created_at
+            date_field = self.current_report.get('date_field', 'created_at')
+            
             for filter_name, filter_value in filter_values.items():
                 if filter_name == 'start_date' and 'end_date' in filter_values:
                     start_val = filter_values.get('start_date')
                     end_val = filter_values.get('end_date')
                     if start_val and end_val:
-                        applied_conditions.append(f"created_at BETWEEN '{start_val}' AND '{end_val}'")
+                        applied_conditions.append(f"{date_field} BETWEEN '{start_val}' AND '{end_val}'")
                 elif filter_name == 'end_date':
                     continue  # 已经和 start_date 一起处理了
                 elif filter_name == 'status':
@@ -684,14 +687,15 @@ class MainWindow(QMainWindow):
                             applied_conditions.append(f"{filter_name} = '{filter_value}'")
             
             # 把条件添加到查询中
+            final_query = query
             if applied_conditions:
-                query += " AND " + " AND ".join(applied_conditions)
+                final_query += " AND " + " AND ".join(applied_conditions)
                 
             # 保存执行的SQL
-            self.last_query = query
+            self.last_query = final_query
             self.last_result = None
             
-            result, error = self.db_manager.execute_query(query)
+            result, error = self.db_manager.execute_query(final_query)
             if error:
                 QMessageBox.critical(self, "错误", error)
                 return

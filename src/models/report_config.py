@@ -81,6 +81,7 @@ class ReportConfigManager:
                 "name": "订单统计",
                 "description": "查看订单相关数据统计",
                 "query": "SELECT * FROM orders WHERE 1=1",
+                "date_field": "created_at",
                 "filters": [
                     {"name": "start_date", "label": "开始日期", "type": "date", "placeholder": "开始日期"},
                     {"name": "end_date", "label": "结束日期", "type": "date", "placeholder": "结束日期"},
@@ -98,6 +99,7 @@ class ReportConfigManager:
                 "name": "工作量统计",
                 "description": "查看工作量相关数据",
                 "query": "SELECT * FROM workload WHERE 1=1",
+                "date_field": "created_at",
                 "filters": [
                     {"name": "start_date", "label": "开始日期", "type": "date", "placeholder": "开始日期"},
                     {"name": "end_date", "label": "结束日期", "type": "date", "placeholder": "结束日期"},
