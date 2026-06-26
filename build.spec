@@ -3,9 +3,10 @@ import os
 
 block_cipher = None
 
-# 添加配置文件到打包数据
+# 添加配置文件和源代码到打包数据
 datas = [
     ('config', 'config'),  # 将 config 目录打包进去
+    ('src', 'src'),        # 将 src 目录打包进去
 ]
 
 a = Analysis(
