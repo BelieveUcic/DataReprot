@@ -21,6 +21,7 @@ a = Analysis(
         'psycopg2',
         'psycopg2._psycopg',
         'psycopg2.extensions',
+        'psycopg2.errors',
         'pandas',
         'pandas._libs.tslibs.timedeltas',
         'pandas._libs.tslibs.nattype',
@@ -54,10 +55,10 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=False,  # 关闭 UPX 压缩，在 Windows 7 上更稳定
     upx_exclude=[],
     runtime_tmpdir=None,
-    console=False,  # 设为 True 可以看到错误信息，方便调试
+    console=True,  # 开启控制台，方便看错误
     disable_windowed_traceback=False,
     argv_emulation=False,
     target_arch=None,
