@@ -246,6 +246,9 @@ class MainWindow(QMainWindow):
         self.report_config = ReportConfigManager()
         self.current_report = None
         self.filter_widgets = {}
+        self.debug_mode = False  # 调试模式
+        self.last_query = None
+        self.last_result = None
         
         self.setup_ui()
         self.load_reports()
@@ -440,6 +443,9 @@ class MainWindow(QMainWindow):
         self.manage_reports_btn = QPushButton("⚙️ 管理报表")
         self.manage_reports_btn.setObjectName("secondaryBtn")
         self.manage_reports_btn.clicked.connect(self.manage_reports)
+        self.debug_btn = QPushButton("🔍 调试信息")
+        self.debug_btn.setObjectName("secondaryBtn")
+        self.debug_btn.clicked.connect(self.show_debug_info)
         
         self.status_label = QLabel("状态: 未连接")
         self.status_label.setStyleSheet("color: #6c757d; padding: 0 20px;")
@@ -448,6 +454,7 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(self.connect_btn)
         header_layout.addWidget(self.disconnect_btn)
         header_layout.addWidget(self.manage_reports_btn)
+        header_layout.addWidget(self.debug_btn)
         
         main_layout.addWidget(header)
         
@@ -622,11 +629,21 @@ class MainWindow(QMainWindow):
             if 'user' in filter_values and filter_values['user']:
                 query += f" AND user LIKE '%{filter_values['user']}%'"
                 
-            (columns, data), error = self.db_manager.execute_query(query)
+            # 保存执行的SQL
+            self.last_query = query
+            self.last_result = None
+            
+            result, error = self.db_manager.execute_query(query)
             if error:
                 QMessageBox.critical(self, "错误", error)
                 return
                 
+            if result is None:
+                QMessageBox.critical(self, "错误", "查询返回了空结果")
+                return
+                
+            (columns, data) = result
+            self.last_result = (columns, data)
             self.populate_table(self.result_table, columns, data)
             self.export_excel_btn.setEnabled(True)
             self.export_pdf_btn.setEnabled(True)
@@ -788,6 +805,89 @@ class MainWindow(QMainWindow):
         
         dialog.setLayout(layout)
         dialog.exec_()
+        
+    def show_debug_info(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("🔍 调试信息")
+        dialog.resize(800, 600)
+        dialog.setStyleSheet("""
+            QDialog {
+                background-color: #f8f9fa;
+            }
+            QTextEdit {
+                border: 1px solid #dee2e6;
+                border-radius: 6px;
+                background-color: #ffffff;
+                font-family: 'Courier New', monospace;
+                font-size: 12px;
+            }
+        """)
+        
+        layout = QVBoxLayout()
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(15)
+        
+        title = QLabel("🔍 调试信息")
+        title.setFont(QFont("Arial", 16, QFont.Bold))
+        title.setStyleSheet("color: #212529;")
+        layout.addWidget(title)
+        
+        debug_text = QTextEdit()
+        debug_text.setReadOnly(True)
+        
+        content = ""
+        
+        # 显示执行的SQL
+        if self.last_query:
+            content += "📝 执行的 SQL 语句:\n"
+            content += "=" * 60 + "\n"
+            content += self.last_query
+            content += "\n\n"
+        else:
+            content += "📝 执行的 SQL 语句:\n"
+            content += "=" * 60 + "\n"
+            content += "(尚未执行查询)\n\n"
+        
+        # 显示返回结果
+        if self.last_result:
+            columns, data = self.last_result
+            content += "📊 查询结果:\n"
+            content += "=" * 60 + "\n"
+            content += f"列名: {', '.join(columns)}\n"
+            content += f"行数: {len(data)}\n\n"
+            content += "前 10 行数据:\n"
+            content += "-" * 60 + "\n"
+            for i, row in enumerate(data[:10]):
+                content += f"行 {i+1}: {row}\n"
+            if len(data) > 10:
+                content += f"\n... (还有 {len(data)-10} 行)\n"
+        else:
+            content += "📊 查询结果:\n"
+            content += "=" * 60 + "\n"
+            content += "(暂无结果)\n"
+        
+        debug_text.setText(content)
+        layout.addWidget(debug_text)
+        
+        btn_layout = QHBoxLayout()
+        copy_btn = QPushButton("📋 复制SQL")
+        copy_btn.clicked.connect(lambda: self._copy_to_clipboard(self.last_query or ""))
+        close_btn = QPushButton("✖ 关闭")
+        close_btn.setObjectName("secondaryBtn")
+        close_btn.clicked.connect(dialog.accept)
+        
+        btn_layout.addWidget(copy_btn)
+        btn_layout.addStretch()
+        btn_layout.addWidget(close_btn)
+        layout.addLayout(btn_layout)
+        
+        dialog.setLayout(layout)
+        dialog.exec_()
+        
+    def _copy_to_clipboard(self, text):
+        clipboard = QApplication.clipboard()
+        clipboard.setText(text)
+        QMessageBox.information(self, "成功", "SQL已复制到剪贴板")
         
     def export_excel(self, table=None, title="报表"):
         table = table or self.result_table
