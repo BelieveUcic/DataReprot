@@ -597,72 +597,12 @@ class MainWindow(QMainWindow):
         filters = self.current_report.get('filters', [])
         
         for f in filters:
-            if f['type'] == 'daterange':
-            # 日期范围选择器
-                # 创建操作符选择
-                operator_widget = QComboBox()
-                operator_widget.addItem("等于", "=")
-                operator_widget.addItem("大于", ">")
-                operator_widget.addItem("小于", "<")
-                operator_widget.addItem("大于等于", ">=")
-                operator_widget.addItem("小于等于", "<=")
-                operator_widget.addItem("范围（开始于...结束于）", "between")
-                
-                # 创建开始日期选择
-                start_date_widget = QDateEdit()
-                start_date_widget.setCalendarPopup(True)
-                start_date_widget.setDate(QDate.currentDate().addMonths(-1))
-                start_date_widget.setDisplayFormat("yyyy-MM-dd")
-                
-                # 创建结束日期选择（用于范围模式）
-                end_date_widget = QDateEdit()
-                end_date_widget.setCalendarPopup(True)
-                end_date_widget.setDate(QDate.currentDate())
-                end_date_widget.setDisplayFormat("yyyy-MM-dd")
-                end_date_widget.setEnabled(False)
-                
-                # 操作符改变时，更新日期选择控件
-                def on_operator_changed(index, start_w=start_date_widget, end_w=end_date_widget):
-                    operator_text = operator_widget.itemText(index)
-                    if operator_text == "范围（开始于...结束于）":
-                        start_w.setEnabled(True)
-                        start_w.setPlaceholderText("开始日期")
-                        end_w.setEnabled(True)
-                        end_w.setPlaceholderText("结束日期")
-                    else:
-                        start_w.setEnabled(True)
-                        start_w.setPlaceholderText("日期")
-                        end_w.setEnabled(False)
-                        
-                operator_widget.currentIndexChanged.connect(on_operator_changed)
-                
-                # 布局
-                row_layout = QHBoxLayout()
-                row_layout.addWidget(operator_widget)
-                row_layout.addWidget(start_date_widget)
-                row_layout.addWidget(QLabel("~"))
-                row_layout.addWidget(end_date_widget)
-                
-                # 保存
-                self.filter_widgets[f['name']] = {
-                    'type': 'daterange',
-                    'operator_widget': operator_widget,
-                    'start_date_widget': start_date_widget,
-                    'end_date_widget': end_date_widget,
-                    'field': f.get('field', f['name'])
-                }
-                
-                self.filter_layout.addRow(f['label'] + ":", row_layout)
-                
-            elif f['type'] == 'date':
+            widget = None
+            if f['type'] == 'date':
                 widget = QDateEdit()
                 widget.setCalendarPopup(True)
-                widget.setDate(QDate.currentDate().addMonths(-1) if f['name'] == 'start_date' else QDate.currentDate())
                 widget.setDisplayFormat("yyyy-MM-dd")
-                
-                self.filter_layout.addRow(f['label'] + ":", widget)
-                self.filter_widgets[f['name']] = {'type': f['type'], 'widget': widget}
-                
+                widget.setDate(QDate.currentDate().addMonths(-1) if f['name'] == 'start_date' else QDate.currentDate())
             elif f['type'] == 'select':
                 widget = QComboBox()
                 options = f.get('options', [])
@@ -677,43 +617,25 @@ class MainWindow(QMainWindow):
                         value_map[str(opt)] = opt
                 
                 self.filter_widgets[f['name']] = {'type': f['type'], 'widget': widget, 'value_map': value_map}
-                
-                self.filter_layout.addRow(f['label'] + ":", widget)
-                
             else:
                 widget = QLineEdit()
                 widget.setPlaceholderText(f.get('placeholder', ''))
                 
-                self.filter_layout.addRow(f['label'] + ":", widget)
+            self.filter_layout.addRow(f['label'] + ":", widget)
+            if f['type'] != 'select':
                 self.filter_widgets[f['name']] = {'type': f['type'], 'widget': widget}
             
     def get_filter_values(self):
         values = {}
         for name, info in self.filter_widgets.items():
-            if info['type'] == 'daterange':
-                # 获取操作符
-                operator = info['operator_widget'].currentData()
-                # 获取日期
-                start_date = info['start_date_widget'].date().toString("yyyy-MM-dd")
-                end_date = info['end_date_widget'].date().toString("yyyy-MM-dd") if info['end_date_widget'].isEnabled() else None
-                
-                values[name] = {
-                    'type': 'daterange',
-                    'field': info['field'],
-                    'operator': operator,
-                    'start_date': start_date,
-                    'end_date': end_date
-                }
-            elif info['type'] == 'date':
-                widget = info['widget']
+            widget = info['widget']
+            if info['type'] == 'date':
                 values[name] = widget.date().toString("yyyy-MM-dd")
             elif info['type'] == 'select':
-                widget = info['widget']
                 display_text = widget.currentText()
                 value_map = info.get('value_map', {})
                 values[name] = value_map.get(display_text, display_text)
             else:
-                widget = info['widget']
                 values[name] = widget.text()
         return values
         
@@ -740,19 +662,13 @@ class MainWindow(QMainWindow):
             applied_conditions = []
             
             for filter_name, filter_value in filter_values.items():
-                # 检查是否是日期范围类型
-                if isinstance(filter_value, dict) and filter_value.get('type') == 'daterange':
-                    field = filter_value['field']
-                    operator = filter_value['operator']
-                    start_date = filter_value['start_date']
-                    end_date = filter_value['end_date']
-                    
-                    if operator == 'between':
-                        if start_date and end_date:
-                            applied_conditions.append(f"{field} BETWEEN '{start_date}' AND '{end_date}'")
-                    elif start_date:
-                        applied_conditions.append(f"{field} {operator} '{start_date}'")
-                
+                if filter_name == 'start_date' and 'end_date' in filter_values:
+                    start_val = filter_values.get('start_date')
+                    end_val = filter_values.get('end_date')
+                    if start_val and end_val:
+                        applied_conditions.append(f"created_at BETWEEN '{start_val}' AND '{end_val}'")
+                elif filter_name == 'end_date':
+                    continue  # 已经和 start_date 一起处理了
                 elif filter_name == 'status':
                     if filter_value != '全部':
                         applied_conditions.append(f"status = {format_value(filter_value)}")
@@ -1047,19 +963,7 @@ class MainWindow(QMainWindow):
             content += "🎛️ 筛选条件值:\n"
             content += "=" * 60 + "\n"
             for name, val in self.last_filter_values.items():
-                if isinstance(val, dict) and val.get('type') == 'daterange':
-                    # 日期范围类型，格式化显示
-                    operator = val['operator']
-                    start_date = val['start_date']
-                    end_date = val.get('end_date')
-                    
-                    if operator == 'between':
-                        content += f"  {name}: {start_date} ~ {end_date}\n"
-                    else:
-                        op_text = {'=': '等于', '>': '大于', '<': '小于', '>=': '大于等于', '<=': '小于等于'}.get(operator, operator)
-                        content += f"  {name}: {op_text} {start_date}\n"
-                else:
-                    content += f"  {name}: {val}\n"
+                content += f"  {name}: {val}\n"
             content += "\n"
         else:
             content += "🎛️ 筛选条件值:\n"
