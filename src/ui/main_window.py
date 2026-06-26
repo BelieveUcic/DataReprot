@@ -250,6 +250,12 @@ class MainWindow(QMainWindow):
         self.last_query = None
         self.last_result = None
         
+        # 分页相关
+        self.all_data = []  # 保存全部查询结果
+        self.current_page = 1
+        self.page_size = 50
+        self.total_pages = 0
+        
         self.setup_ui()
         self.load_reports()
         
@@ -530,6 +536,34 @@ class MainWindow(QMainWindow):
         self.result_table.setStyleSheet("alternate-background-color: #f8f9fa;")
         right_layout.addWidget(self.result_table)
         
+        # 分页控件
+        pagination_layout = QHBoxLayout()
+        pagination_layout.setContentsMargins(0, 10, 0, 0)
+        
+        self.pagination_label = QLabel("暂无数据")
+        self.pagination_label.setStyleSheet("color: #495057;")
+        
+        self.prev_btn = QPushButton("◀ 上一页")
+        self.prev_btn.setObjectName("secondaryBtn")
+        self.prev_btn.setEnabled(False)
+        self.prev_btn.clicked.connect(self.prev_page)
+        
+        self.page_label = QLabel("第 1 页 / 共 1 页")
+        self.page_label.setStyleSheet("color: #495057; padding: 0 10px;")
+        
+        self.next_btn = QPushButton("下一页 ▶")
+        self.next_btn.setObjectName("secondaryBtn")
+        self.next_btn.setEnabled(False)
+        self.next_btn.clicked.connect(self.next_page)
+        
+        pagination_layout.addWidget(self.pagination_label)
+        pagination_layout.addStretch()
+        pagination_layout.addWidget(self.prev_btn)
+        pagination_layout.addWidget(self.page_label)
+        pagination_layout.addWidget(self.next_btn)
+        
+        right_layout.addLayout(pagination_layout)
+        
         content_layout.addWidget(right_widget, 1)
         
         main_layout.addWidget(content_widget, 1)
@@ -620,14 +654,37 @@ class MainWindow(QMainWindow):
                 return f"'{value}'"
         
         try:
-            if 'start_date' in filter_values and 'end_date' in filter_values:
-                query += f" AND created_at BETWEEN '{filter_values['start_date']}' AND '{filter_values['end_date']}'"
-                
-            if 'status' in filter_values and filter_values['status'] != '全部':
-                query += f" AND status = {format_value(filter_values['status'])}"
-                
-            if 'user' in filter_values and filter_values['user']:
-                query += f" AND user LIKE '%{filter_values['user']}%'"
+            # 保存 filter_values 用于调试
+            self.last_filter_values = filter_values.copy()
+            
+            # 应用条件 - 更智能和灵活的方式
+            applied_conditions = []
+            
+            for filter_name, filter_value in filter_values.items():
+                if filter_name == 'start_date' and 'end_date' in filter_values:
+                    start_val = filter_values.get('start_date')
+                    end_val = filter_values.get('end_date')
+                    if start_val and end_val:
+                        applied_conditions.append(f"created_at BETWEEN '{start_val}' AND '{end_val}'")
+                elif filter_name == 'end_date':
+                    continue  # 已经和 start_date 一起处理了
+                elif filter_name == 'status':
+                    if filter_value != '全部':
+                        applied_conditions.append(f"status = {format_value(filter_value)}")
+                elif filter_name == 'user':
+                    if filter_value and filter_value.strip():
+                        applied_conditions.append(f"user LIKE '%{filter_value}%'")
+                else:
+                    # 对于其他可能添加的筛选条件，也进行处理
+                    if filter_value and str(filter_value).strip() and str(filter_value).strip() != '全部':
+                        if isinstance(filter_value, (int, float)):
+                            applied_conditions.append(f"{filter_name} = {filter_value}")
+                        else:
+                            applied_conditions.append(f"{filter_name} = '{filter_value}'")
+            
+            # 把条件添加到查询中
+            if applied_conditions:
+                query += " AND " + " AND ".join(applied_conditions)
                 
             # 保存执行的SQL
             self.last_query = query
@@ -644,7 +701,19 @@ class MainWindow(QMainWindow):
                 
             (columns, data) = result
             self.last_result = (columns, data)
-            self.populate_table(self.result_table, columns, data)
+            
+            # 保存全部数据用于导出
+            self.all_data = data
+            self.current_columns = columns
+            
+            # 初始化分页
+            self.current_page = 1
+            self.total_pages = (len(data) + self.page_size - 1) // self.page_size
+            
+            # 显示第一页
+            self.update_pagination_display()
+            self.show_current_page()
+            
             self.export_excel_btn.setEnabled(True)
             self.export_pdf_btn.setEnabled(True)
             
@@ -660,6 +729,57 @@ class MainWindow(QMainWindow):
             for col_idx, col_data in enumerate(row_data):
                 item = QTableWidgetItem(str(col_data) if col_data is not None else "")
                 table.setItem(row_idx, col_idx, item)
+                
+    def update_pagination_display(self):
+        """更新分页显示"""
+        total_rows = len(self.all_data)
+        
+        if total_rows == 0:
+            self.pagination_label.setText("暂无数据")
+            self.page_label.setText("第 1 页 / 共 1 页")
+            self.prev_btn.setEnabled(False)
+            self.next_btn.setEnabled(False)
+            return
+        
+        # 计算显示的行号
+        start_row = (self.current_page - 1) * self.page_size + 1
+        end_row = min(self.current_page * self.page_size, total_rows)
+        
+        self.pagination_label.setText(f"显示 {start_row}-{end_row} 条，共 {total_rows} 条")
+        self.page_label.setText(f"第 {self.current_page} 页 / 共 {self.total_pages} 页")
+        
+        # 更新按钮状态
+        self.prev_btn.setEnabled(self.current_page > 1)
+        self.next_btn.setEnabled(self.current_page < self.total_pages)
+        
+    def show_current_page(self):
+        """显示当前页的数据"""
+        if not self.current_columns or not self.all_data:
+            return
+        
+        # 计算当前页的起始和结束位置
+        start_idx = (self.current_page - 1) * self.page_size
+        end_idx = min(start_idx + self.page_size, len(self.all_data))
+        
+        # 提取当前页的数据
+        page_data = self.all_data[start_idx:end_idx]
+        
+        # 显示
+        self.populate_table(self.result_table, self.current_columns, page_data)
+        
+    def prev_page(self):
+        """上一页"""
+        if self.current_page > 1:
+            self.current_page -= 1
+            self.update_pagination_display()
+            self.show_current_page()
+            
+    def next_page(self):
+        """下一页"""
+        if self.current_page < self.total_pages:
+            self.current_page += 1
+            self.update_pagination_display()
+            self.show_current_page()
                 
     def connect_database(self):
         config = self.db_manager.load_config()
@@ -837,6 +957,18 @@ class MainWindow(QMainWindow):
         
         content = ""
         
+        # 显示筛选条件值
+        if hasattr(self, 'last_filter_values') and self.last_filter_values:
+            content += "🎛️ 筛选条件值:\n"
+            content += "=" * 60 + "\n"
+            for name, val in self.last_filter_values.items():
+                content += f"  {name}: {val}\n"
+            content += "\n"
+        else:
+            content += "🎛️ 筛选条件值:\n"
+            content += "=" * 60 + "\n"
+            content += "(无)\n\n"
+        
         # 显示执行的SQL
         if self.last_query:
             content += "📝 执行的 SQL 语句:\n"
@@ -890,16 +1022,22 @@ class MainWindow(QMainWindow):
         QMessageBox.information(self, "成功", "SQL已复制到剪贴板")
         
     def export_excel(self, table=None, title="报表"):
-        table = table or self.result_table
-        if table.rowCount() == 0:
-            QMessageBox.warning(self, "警告", "没有数据可导出")
-            return
-            
-        columns = [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
-        data = []
-        for row in range(table.rowCount()):
-            row_data = [table.item(row, col).text() if table.item(row, col) else "" for col in range(table.columnCount())]
-            data.append(row_data)
+        # 优先使用完整数据，如果没有才用当前页
+        if hasattr(self, 'all_data') and self.all_data and hasattr(self, 'current_columns'):
+            columns = self.current_columns
+            data = self.all_data
+        else:
+            # 回退到从表格获取
+            table = table or self.result_table
+            if table.rowCount() == 0:
+                QMessageBox.warning(self, "警告", "没有数据可导出")
+                return
+                
+            columns = [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
+            data = []
+            for row in range(table.rowCount()):
+                row_data = [table.item(row, col).text() if table.item(row, col) else "" for col in range(table.columnCount())]
+                data.append(row_data)
             
         file_path, _ = QFileDialog.getSaveFileName(self, "导出Excel", "", "Excel文件 (*.xlsx)")
         if file_path:
@@ -910,16 +1048,24 @@ class MainWindow(QMainWindow):
                 QMessageBox.critical(self, "错误", message)
                 
     def export_pdf(self, table=None, title="报表"):
-        table = table or self.result_table
-        if table.rowCount() == 0:
-            QMessageBox.warning(self, "警告", "没有数据可导出")
-            return
-            
-        columns = [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
-        data = []
-        for row in range(table.rowCount()):
-            row_data = [table.item(row, col).text() if table.item(row, col) else "" for col in range(table.columnCount())]
-            data.append(row_data)
+        report_title = self.current_report['name'] if self.current_report else title
+        
+        # 优先使用完整数据，如果没有才用当前页
+        if hasattr(self, 'all_data') and self.all_data and hasattr(self, 'current_columns'):
+            columns = self.current_columns
+            data = self.all_data
+        else:
+            # 回退到从表格获取
+            table = table or self.result_table
+            if table.rowCount() == 0:
+                QMessageBox.warning(self, "警告", "没有数据可导出")
+                return
+                
+            columns = [table.horizontalHeaderItem(i).text() for i in range(table.columnCount())]
+            data = []
+            for row in range(table.rowCount()):
+                row_data = [table.item(row, col).text() if table.item(row, col) else "" for col in range(table.columnCount())]
+                data.append(row_data)
             
         file_path, _ = QFileDialog.getSaveFileName(self, "导出PDF", "", "PDF文件 (*.pdf)")
         if file_path:
