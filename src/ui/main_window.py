@@ -8,8 +8,69 @@ from PyQt5.QtWidgets import (
     QComboBox, QMessageBox, QDialog, QDialogButtonBox, QTextEdit,
     QGroupBox, QFileDialog
 )
-from PyQt5.QtCore import Qt, QDate
+from PyQt5.QtCore import Qt, QDate, QTimer
 from PyQt5.QtGui import QFont
+
+
+class AutoCloseDialog(QDialog):
+    """自动关闭的提示对话框"""
+    def __init__(self, title, message, is_error=False, auto_close_seconds=5, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #f8f9fa;
+            }
+            QLabel {
+                font-size: 14px;
+                padding: 20px;
+            }
+        """)
+        
+        layout = QVBoxLayout()
+        layout.setContentsMargins(20, 20, 20, 20)
+        
+        icon_label = QLabel(message)
+        icon_label.setWordWrap(True)
+        if is_error:
+            icon_label.setStyleSheet("color: #dc3545; font-size: 14px;")
+        else:
+            icon_label.setStyleSheet("color: #495057; font-size: 14px;")
+        layout.addWidget(icon_label)
+        
+        countdown_label = QLabel(f"此弹窗将在 {auto_close_seconds} 秒后自动关闭")
+        countdown_label.setStyleSheet("color: #6c757d; font-size: 12px; text-align: center;")
+        countdown_label.setAlignment(Qt.AlignCenter)
+        layout.addWidget(countdown_label)
+        
+        close_btn = QPushButton("关闭")
+        close_btn.clicked.connect(self.accept)
+        btn_layout = QHBoxLayout()
+        btn_layout.addStretch()
+        btn_layout.addWidget(close_btn)
+        layout.addLayout(btn_layout)
+        
+        self.setLayout(layout)
+        self.resize(450, 180)
+        
+        self.remaining_seconds = auto_close_seconds
+        self.countdown_label = countdown_label
+        self.timer = QTimer()
+        self.timer.timeout.connect(self.update_countdown)
+        self.timer.start(1000)
+    
+    def update_countdown(self):
+        self.remaining_seconds -= 1
+        if self.remaining_seconds > 0:
+            self.countdown_label.setText(f"此弹窗将在 {self.remaining_seconds} 秒后自动关闭")
+        else:
+            self.timer.stop()
+            self.accept()
+    
+    def closeEvent(self, event):
+        if self.timer.isActive():
+            self.timer.stop()
+        event.accept()
 
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from models.database import DatabaseManager
@@ -159,10 +220,13 @@ class ReportManageDialog(QDialog):
         self.query_input = QTextEdit(self.report_data.get('query', 'SELECT * FROM table_name WHERE 1=1'))
         self.query_input.setMinimumHeight(120)
         self.query_input.setPlaceholderText("请输入SQL查询语句")
+        self.date_field_input = QLineEdit(self.report_data.get('date_field', 'created_at'))
+        self.date_field_input.setPlaceholderText("日期字段名")
         
         form_layout.addRow("📝 报表名称:", self.name_input)
         form_layout.addRow("📄 报表描述:", self.desc_input)
         form_layout.addRow("🔍 SQL查询:", self.query_input)
+        form_layout.addRow("📅 日期字段:", self.date_field_input)
         
         layout.addLayout(form_layout)
         
@@ -231,10 +295,16 @@ class ReportManageDialog(QDialog):
             filters = json.loads(self.filters_input.toPlainText())
         except Exception:
             filters = []
+        
+        date_field = self.date_field_input.text().strip()
+        if not date_field:
+            date_field = 'created_at'
+            
         return {
             'name': self.name_input.text().strip(),
             'description': self.desc_input.text(),
             'query': self.query_input.toPlainText(),
+            'date_field': date_field,
             'filters': filters
         }
 
@@ -258,6 +328,7 @@ class MainWindow(QMainWindow):
         
         self.setup_ui()
         self.load_reports()
+        self.auto_connect_database()
         
     def setup_ui(self):
         self.setWindowTitle("PSQL 数据报表工具")
@@ -440,12 +511,6 @@ class MainWindow(QMainWindow):
         header_layout.addWidget(app_title)
         header_layout.addStretch()
         
-        self.connect_btn = QPushButton("🔌 连接数据库")
-        self.connect_btn.clicked.connect(self.connect_database)
-        self.disconnect_btn = QPushButton("✖ 断开连接")
-        self.disconnect_btn.setObjectName("secondaryBtn")
-        self.disconnect_btn.setEnabled(False)
-        self.disconnect_btn.clicked.connect(self.disconnect_database)
         self.manage_reports_btn = QPushButton("⚙️ 管理报表")
         self.manage_reports_btn.setObjectName("secondaryBtn")
         self.manage_reports_btn.clicked.connect(self.manage_reports)
@@ -453,12 +518,10 @@ class MainWindow(QMainWindow):
         self.debug_btn.setObjectName("secondaryBtn")
         self.debug_btn.clicked.connect(self.show_debug_info)
         
-        self.status_label = QLabel("状态: 未连接")
+        self.status_label = QLabel("数据库: 连接中...")
         self.status_label.setStyleSheet("color: #6c757d; padding: 0 20px;")
         
         header_layout.addWidget(self.status_label)
-        header_layout.addWidget(self.connect_btn)
-        header_layout.addWidget(self.disconnect_btn)
         header_layout.addWidget(self.manage_reports_btn)
         header_layout.addWidget(self.debug_btn)
         
@@ -580,7 +643,7 @@ class MainWindow(QMainWindow):
         self.current_report = item.data(Qt.UserRole)
         self.report_title.setText(self.current_report['name'])
         self.setup_filters()
-        self.search_btn.setEnabled(self.db_manager.is_connected())
+        self.search_btn.setEnabled(True)
         self.export_excel_btn.setEnabled(False)
         self.export_pdf_btn.setEnabled(False)
         self.result_table.setRowCount(0)
@@ -697,15 +760,28 @@ class MainWindow(QMainWindow):
             
             result, error = self.db_manager.execute_query(final_query)
             if error:
-                QMessageBox.critical(self, "错误", error)
+                dialog = AutoCloseDialog("查询错误", error, is_error=True, parent=self)
+                dialog.exec_()
                 return
                 
             if result is None:
-                QMessageBox.critical(self, "错误", "查询返回了空结果")
+                dialog = AutoCloseDialog("提示", "查询返回了空结果", is_error=False, parent=self)
+                dialog.exec_()
                 return
                 
             (columns, data) = result
             self.last_result = (columns, data)
+            
+            # 检查数据是否为空
+            if not data or len(data) == 0:
+                dialog = AutoCloseDialog("提示", "暂无查询数据", is_error=False, parent=self)
+                dialog.exec_()
+                # 清空表格
+                self.result_table.setRowCount(0)
+                self.result_table.setColumnCount(0)
+                self.export_excel_btn.setEnabled(False)
+                self.export_pdf_btn.setEnabled(False)
+                return
             
             # 保存全部数据用于导出
             self.all_data = data
@@ -723,7 +799,8 @@ class MainWindow(QMainWindow):
             self.export_pdf_btn.setEnabled(True)
             
         except Exception as e:
-            QMessageBox.critical(self, "错误", f"查询执行失败: {str(e)}")
+            dialog = AutoCloseDialog("错误", f"查询执行失败: {str(e)}", is_error=True, parent=self)
+            dialog.exec_()
             
     def populate_table(self, table, columns, data):
         table.setRowCount(len(data))
@@ -786,29 +863,15 @@ class MainWindow(QMainWindow):
             self.update_pagination_display()
             self.show_current_page()
                 
-    def connect_database(self):
+    def auto_connect_database(self):
         config = self.db_manager.load_config()
-        dialog = ConnectDialog(self, config)
-        if dialog.exec_() == QDialog.Accepted:
-            config = dialog.get_config()
-            success, message = self.db_manager.connect(**config)
-            if success:
-                self.status_label.setText(f"状态: 已连接 - {config['database']}")
-                self.connect_btn.setEnabled(False)
-                self.disconnect_btn.setEnabled(True)
-                self.db_manager.save_config(config)
-                self.search_btn.setEnabled(self.current_report is not None)
-            else:
-                QMessageBox.critical(self, "错误", message)
-                
-    def disconnect_database(self):
-        self.db_manager.disconnect()
-        self.status_label.setText("状态: 未连接")
-        self.connect_btn.setEnabled(True)
-        self.disconnect_btn.setEnabled(False)
-        self.search_btn.setEnabled(False)
-        self.export_excel_btn.setEnabled(False)
-        self.export_pdf_btn.setEnabled(False)
+        success, message = self.db_manager.connect(**config)
+        if success:
+            self.status_label.setText(f"数据库: 已连接 - {config['database']}")
+            self.status_label.setStyleSheet("color: #198754; padding: 0 20px;")
+        else:
+            self.status_label.setText(f"数据库: 连接失败 - {message}")
+            self.status_label.setStyleSheet("color: #dc3545; padding: 0 20px;")
         
     def manage_reports(self):
         dialog = QDialog(self)
